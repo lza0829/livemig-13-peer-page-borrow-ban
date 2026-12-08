@@ -8,6 +8,7 @@ const STAGES = [
   { id: "切轨窗", hint: "短窗停机切轨" },
   { id: "认领席", hint: "对端起卷认领" },
   { id: "页差帘", hint: "源对端页账" },
+  { id: "邻机禁借页", hint: "水位、禁借证与隔离" },
   { id: "迁成核", hint: "四位同票核对" },
 ];
 
@@ -36,6 +37,29 @@ function say(path, r) {
     return {
       text: `认领 ${r.席号} · 卷 ${r.对端卷号} · ${pass ? "迁成核通过" : "迁成核未齐"}`,
       bad: !pass,
+    };
+  }
+  if (path === "/立禁借隔离") {
+    return r.ok === false
+      ? { text: r.err || "禁借隔离未立", bad: true }
+      : { text: `隔离已立 · 吸走 ${r.水位} · 席 ${r.席号}`, bad: false };
+  }
+  if (path === "/撤禁借隔离") {
+    return r.ok === false
+      ? { text: r.err || "隔离未撤", bad: true }
+      : { text: `隔离已撤 · 邻机 ${r.邻机号} 水位回原刻度`, bad: false };
+  }
+  if (path === "/邻机回写水位") {
+    return r.ok === false
+      ? { text: r.err || "回写失败", bad: true }
+      : { text: `邻机水位回写 ${r.水位} / 原刻度 ${r.原刻度}`, bad: false };
+  }
+  if (path === "/借页核") {
+    return {
+      text: r.ok
+        ? `借页${r.灯} · ${r.本机号}→${r.邻机号} 放行`
+        : `借页${r.灯} · ${r.错码 || "拒"}${r.err ? " · " + r.err : ""}`,
+      bad: !r.ok,
     };
   }
   if (path === "/零一主链") {
@@ -142,6 +166,41 @@ export default function App() {
     }
     if (stage === "页差帘") {
       return <Sheet rows={data.页差} cols={["帘号", "程号", "源页账", "对端页账", "差数"]} />;
+    }
+    if (stage === "邻机禁借页") {
+      const 席 = data.认领?.at(-1);
+      const 帘 = data.页差?.at(-1);
+      const 核 = data.借页核;
+      return (
+        <>
+          <div className="ops">
+            <button className="primary" onClick={() => act("/立禁借隔离", {})}>立禁借隔离</button>
+            <button onClick={() => act("/借页核", {})}>借页核</button>
+            <button onClick={() => act("/邻机回写水位", {})}>邻机回写水位</button>
+            <button onClick={() => act("/撤禁借隔离", {})}>撤禁借隔离</button>
+          </div>
+          <p className={`verdict ${核?.ok ? "pass" : "fail"}`}>
+            {核?.ok ? "借页核通过 · 无串借" : `借页核未过 · ${核?.错?.[0]?.err || "有待清项"}`}
+          </p>
+          <div className="meter">
+            {[
+              ["席锁", 席?.席锁 || "—"],
+              ["隔离位", 帘?.隔离位 === "隔" ? "隔" : 帘?.隔离位 === "放" ? "放" : "空白"],
+              ["借标", 帘?.借标 || "—"],
+              ["禁借灯", data.迁程?.at(-1)?.禁借灯 || "—"],
+            ].map(([k, v]) => (
+              <div className="cell" key={k}>
+                <strong>{k}</strong>
+                <span className={v === "隔" || v === "锁" || v === "亮" || v === "闪" ? "fail" : "pass"}>{v}</span>
+              </div>
+            ))}
+          </div>
+          <h3 className="subhead">邻机水位</h3>
+          <Sheet rows={data.邻机水位} cols={["机号", "水位", "原刻度"]} />
+          <h3 className="subhead">禁借证（本机号 · 邻机号 · 禁借世代 · 证号）</h3>
+          <Sheet rows={data.禁借证} cols={["本机号", "邻机号", "禁借世代", "证号", "态"]} />
+        </>
+      );
     }
     if (stage === "迁成核") {
       return (

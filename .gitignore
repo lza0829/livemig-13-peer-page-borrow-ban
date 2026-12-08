@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+data-smoke/
+data-*/
+frontend/dist/
+frontend/node_modules/

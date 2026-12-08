@@ -5,6 +5,7 @@ from pathlib import Path
 
 from app.db import connect, rows
 from app.seed import 预置目录, 初始化库
+from app.modules.邻机禁借页 import peer_borrow_gate
 
 
 def _next(con, prefix: str, table: str, col: str) -> str:
@@ -22,6 +23,13 @@ def 总览() -> dict:
         "切轨": rows(con, "SELECT * FROM 切轨窗 ORDER BY 窗号"),
         "认领": rows(con, "SELECT * FROM 认领席 ORDER BY 席号"),
         "页差": rows(con, "SELECT * FROM 页差帘 ORDER BY 帘号"),
+        "禁借证": rows(
+            con,
+            "SELECT 本机号, 邻机号, 禁借世代, 证号, 态, 水位 FROM 禁借证 "
+            "ORDER BY 本机号, 邻机号, 禁借世代, 证号",
+        ),
+        "邻机水位": rows(con, "SELECT * FROM 邻机水位 ORDER BY 机号"),
+        "借页核": peer_borrow_gate.核借页(con),
         "空桩": [r["名"] for r in rows(con, "SELECT 名 FROM 空桩名录 ORDER BY 名")],
         "迁成核": 迁成核(con),
     }
@@ -70,6 +78,9 @@ def 迁面卸净() -> dict:
         con.execute(f"DELETE FROM {t}")
     gen = int(con.execute("SELECT 值 FROM 元 WHERE 键='迁面世代'").fetchone()["值"]) + 1
     con.execute("UPDATE 元 SET 值=? WHERE 键='迁面世代'", (str(gen),))
+    from app.seed import _置邻机水位
+
+    _置邻机水位(con)
     con.commit()
     con.close()
     return {"ok": True, "迁面世代": gen}
@@ -87,6 +98,9 @@ def 纳入客机() -> dict:
             "INSERT INTO 客机档(机号,名文,内存页估,态) VALUES (?,?,?,?)",
             (g["机号"], g["名文"], int(g["内存页估"]), "闲"),
         )
+    from app.seed import _置邻机水位
+
+    _置邻机水位(con)
     con.commit()
     con.close()
     return {"ok": True, "纳入": len(data)}
@@ -203,15 +217,25 @@ def 对端认领起卷(程号: str | None = None) -> dict:
         (席号, 程号, 卷号, "起"),
     )
     帘号 = _next(con, "帘", "页差帘", "帘号")
+    本机号 = 程["机号"]
+    邻机号 = _邻机号(con, 本机号)
     con.execute(
-        "INSERT INTO 页差帘(帘号,程号,源页账,对端页账,差数) VALUES (?,?,?,?,?)",
-        (帘号, 程号, 源页, 对端页, abs(源页 - 对端页)),
+        "INSERT INTO 页差帘(帘号,程号,本机号,邻机号,禁借世代,证号,"
+        "源页账,对端页账,差数,借标,隔离位) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (帘号, 程号, 本机号, 邻机号, 0, "", 源页, 对端页, abs(源页 - 对端页), "灭", "放"),
     )
-    con.execute("UPDATE 迁程条 SET 态='成' WHERE 程号=?", (程号,))
+    con.execute("UPDATE 迁程条 SET 态='成', 禁借灯='灭' WHERE 程号=?", (程号,))
     con.commit()
     核 = 迁成核(con)
     con.close()
     return {"ok": True, "席号": 席号, "对端卷号": 卷号, "帘号": 帘号, "迁成核": 核}
+
+
+def _邻机号(con, 本机号: str) -> str:
+    """按客机档成对取邻机号：取不同机号的另一台。"""
+    他 = rows(con, "SELECT 机号 FROM 客机档 WHERE 机号<>? ORDER BY 机号 LIMIT 1", (本机号,))
+    return 他[0]["机号"] if 他 else f"{本机号}-邻"
+
 
 
 def 零一主链() -> dict:
